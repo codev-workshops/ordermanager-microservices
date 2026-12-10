@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-api-config
+  labels:
+    app.kubernetes.io/name: backend-api
+    app.kubernetes.io/component: backend
+    app.kubernetes.io/part-of: ordermanager
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  ASPNETCORE_URLS: http://+:8080
+  ASPNETCORE_ENVIRONMENT: Production
+  Database__Host: database
+  Database__Port: "5432"

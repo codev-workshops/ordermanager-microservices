@@ -1,0 +1,57 @@
+# ArgoCD PostSync hook that verifies backend API and frontend health endpoints
+# after all sync waves complete.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: post-sync-healthcheck
+  labels:
+    app.kubernetes.io/name: post-sync-healthcheck
+    app.kubernetes.io/component: verification
+    app.kubernetes.io/part-of: ordermanager
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: post-sync-healthcheck
+        app.kubernetes.io/component: verification
+        app.kubernetes.io/part-of: ordermanager
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: healthcheck
+          image: curlimages/curl:8.10.1
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              echo "Checking backend-api readiness..."
+              curl --fail --silent --show-error --retry 5 --retry-delay 2 http://backend-api/health/ready
+              echo "Checking frontend health..."
+              curl --fail --silent --show-error --retry 5 --retry-delay 2 http://frontend/healthz
+              echo "All microservice health checks passed."
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi

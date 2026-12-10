@@ -1,0 +1,35 @@
+# Production Application uses manual sync (no syncPolicy.automated block)
+# so changes require explicit operator approval before rollout.
+# The cascading delete finalizer is intentionally omitted to prevent
+# accidental deletion of production workloads if this Application is removed.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ordermanager-prod
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: ordermanager
+    environment: prod
+spec:
+  project: ordermanager
+  source:
+    repoURL: https://github.com/codev-workshops/ordermanager-microservices.git
+    targetRevision: main
+    path: deploy/overlays/prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ordermanager-prod
+  syncPolicy:
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+      - PruneLast=true
+      - RespectIgnoreDifferences=true
+      - ServerSideApply=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 5m
+  revisionHistoryLimit: 10
