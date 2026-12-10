@@ -1,0 +1,40 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ordermanager
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: ordermanager
+spec:
+  description: GitOps project for OrderManager microservices
+  sourceRepos:
+    - https://github.com/codev-workshops/ordermanager-microservices.git
+  destinations:
+    - namespace: ordermanager-dev
+      server: https://kubernetes.default.svc
+    - namespace: ordermanager-prod
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Secret
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: PersistentVolumeClaim
+    - group: apps
+      kind: Deployment
+    - group: apps
+      kind: StatefulSet
+    - group: batch
+      kind: Job
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: policy
+      kind: PodDisruptionBudget
+  orphanedResources:
+    warn: true
