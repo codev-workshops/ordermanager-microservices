@@ -1,0 +1,108 @@
+name: Customer Service CI/CD
+
+on:
+  push:
+    branches: [main, develop-asiri]
+    paths:
+      - 'customer-service/**'
+      - '.github/workflows/customer-service-ci.yaml'
+  pull_request:
+    branches: [main, develop-asiri]
+    paths:
+      - 'customer-service/**'
+      - '.github/workflows/customer-service-ci.yaml'
+
+env:
+  AWS_REGION: us-east-1
+  ECR_REGISTRY: 599083837640.dkr.ecr.us-east-1.amazonaws.com
+  ECR_REPOSITORY: workshop/customer-service
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore and test .NET API
+        working-directory: customer-service
+        run: |
+          dotnet restore CustomerService.sln
+          dotnet build CustomerService.sln --no-restore -c Release
+          dotnet test CustomerService.sln --no-build -c Release --verbosity normal
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: customer-service/client-app/package-lock.json
+
+      - name: Build Angular frontend
+        working-directory: customer-service/client-app
+        run: |
+          npm ci
+          npm run build
+
+      - name: Lint Helm chart
+        uses: azure/setup-helm@v4
+      - name: Run helm lint
+        working-directory: customer-service
+        run: |
+          helm lint helm/customer-service
+          helm lint helm/customer-service -f helm/customer-service/values-dev.yaml
+          helm lint helm/customer-service -f helm/customer-service/values-staging.yaml
+
+  push-and-sync:
+    needs: build-and-test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::599083837640:role/github-actions-ecr-push
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push Docker image
+        working-directory: customer-service
+        run: |
+          docker build -f Dockerfile \
+            -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" \
+            -t "$ECR_REGISTRY/$ECR_REPOSITORY:dev-latest" \
+            -t "$ECR_REGISTRY/$ECR_REPOSITORY:latest" .
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:dev-latest"
+          docker push "$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+
+      - name: Trigger ArgoCD sync
+        if: ${{ vars.ARGOCD_SERVER != '' }}
+        env:
+          ARGOCD_SERVER: ${{ vars.ARGOCD_SERVER }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_AUTH_TOKEN }}
+        run: |
+          if [ -z "$ARGOCD_AUTH_TOKEN" ]; then
+            echo "ARGOCD_AUTH_TOKEN secret not configured; skipping ArgoCD sync."
+            exit 0
+          fi
+          curl -sSL -o /usr/local/bin/argocd https://github.com/argoproj/argo-cd/releases/latest/download/argocd-linux-amd64
+          chmod +x /usr/local/bin/argocd
+          argocd app sync customer-service-dev --server "$ARGOCD_SERVER" --auth-token "$ARGOCD_AUTH_TOKEN" --grpc-web
+          argocd app wait customer-service-dev --health --timeout 300 --server "$ARGOCD_SERVER" --auth-token "$ARGOCD_AUTH_TOKEN" --grpc-web
